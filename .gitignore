@@ -1,0 +1,21 @@
+# 密钥与本地配置（绝对不能提交）
+.env
+
+# 缓存与临时文件
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.log
+
+# 数据库文件
+*.db
+*.sqlite3
+
+# 虚拟环境
+venv/
+.venv/
+
+# 编辑器配置
+.vscode/
+.idea/
+.DS_Store

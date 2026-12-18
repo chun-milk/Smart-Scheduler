@@ -1,0 +1,5 @@
+# 项目依赖清单（已安装到 .venv，镜像源配置见 .venv/pip.conf）
+flask
+requests
+pytest
+python-dotenv
