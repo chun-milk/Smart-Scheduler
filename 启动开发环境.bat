@@ -1,6 +1,7 @@
 @echo off
 cd /d D:\hw2
 call .venv\Scripts\activate.bat
+set PYTHONDONTWRITEBYTECODE=1
 cls
 echo ============================================
 echo   Dev env ready - venv activated
