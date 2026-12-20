@@ -99,6 +99,13 @@ def parse_json_output(text, required_keys=(), max_items=20):
     return result
 
 
+class LiveModel:
+    """真模型适配器：把 call_model 包装成 .call(prompt) 接口，供 F3 注入。"""
+
+    def call(self, prompt, **kwargs):
+        return call_model(prompt, **kwargs)
+
+
 class FakeModel:
     """
     假模型：不联网、不要密钥，永远返回你指定的固定内容。

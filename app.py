@@ -1,0 +1,191 @@
+"""
+Flask 网页界面：把 F1/F2/F3 三个零件装成一个能用的小工具。
+
+分层规则（见 AGENTS.md）：
+- 本文件只做"收参数 -> 调 src -> 返回页面"，不写业务规则。
+- 校验、排序、提示词、提取编排都在 src/schedule.py；模型调用在 src/llm.py。
+- 数据存内存，进程结束即清空（规格写明，不算缺陷）。
+- F3 未配密钥时给友好提示，F1/F2 照常用。
+"""
+
+import os
+import sys
+
+from flask import Flask, render_template_string, request
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
+
+from llm import LLMError, LiveModel, check_config  # noqa: E402
+from schedule import ScheduleError, extract_candidates, make_event, sort_events  # noqa: E402
+
+app = Flask(__name__)
+
+# 内存里的日程表（进程结束就清空，这是本次范围）
+EVENTS = []
+# 最近一次提取的候选，供"确认加入"时取用（同样是内存存储）
+CANDIDATES = []
+
+PAGE = """
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>课程群通知 → 日程表</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 32px auto; padding: 0 16px; color: #222; }
+  h1 { font-size: 22px; }
+  h2 { font-size: 17px; margin-top: 28px; }
+  label { display: block; margin: 10px 0 4px; font-size: 14px; }
+  input, textarea { width: 100%; box-sizing: border-box; padding: 8px; font-size: 14px; border: 1px solid #ccc; border-radius: 6px; }
+  textarea { min-height: 96px; }
+  button { margin-top: 12px; padding: 8px 18px; font-size: 14px; border: 0; border-radius: 6px; background: #2a6fdb; color: #fff; cursor: pointer; }
+  .msg { padding: 10px 12px; border-radius: 6px; margin: 12px 0; font-size: 14px; }
+  .ok { background: #e6f4ea; color: #1b5e20; }
+  .warn { background: #fff4e5; color: #8a4b00; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 14px; }
+  th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+  th { background: #f6f6f6; }
+  .empty { color: #888; font-size: 14px; }
+  code { background: #f4f4f4; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>课程群通知 → 日程表</h1>
+<p class="empty">把群里刷屏的通知，整理成一张按时间排好的日程表。</p>
+
+{% if msg %}<div class="msg {{ msg_type }}">{{ msg }}</div>{% endif %}
+
+<h2>F1 · 手动添加一条日程</h2>
+<form method="post" action="/add">
+  <label>事项标题</label>
+  <input name="title" placeholder="例如：高数作业截止" required>
+  <label>日期（YYYY-MM-DD）</label>
+  <input name="date" placeholder="例如：2026-12-25" required>
+  <label>时间（HH:MM）</label>
+  <input name="time" placeholder="例如：23:59" required>
+  <label>地点（可留空）</label>
+  <input name="location" placeholder="例如：学习通">
+  <button type="submit">添加</button>
+</form>
+
+<h2>F3 · 从通知文字智能提取</h2>
+<form method="post" action="/extract">
+  <label>今天的日期（用于补全"明天""12月25号"这类说法）</label>
+  <input name="today" placeholder="2026-12-20">
+  <label>把群里的通知整段粘进来</label>
+  <textarea name="notice" placeholder="例如：数据结构实验 12 月 25 号 23:59 前交到学习通，周一 3-4 节在教三 301 调课">{{ notice or '' }}</textarea>
+  <button type="submit">提取候选日程</button>
+</form>
+
+{% if candidates %}
+<h2>候选日程（核对后点"确认加入"）</h2>
+<form method="post" action="/confirm">
+  {% for c in candidates %}
+  <label><input type="checkbox" name="pick" value="{{ loop.index0 }}" checked style="width:auto"> {{ c.date }} {{ c.time }} · {{ c.title }} · {{ c.location }}</label>
+  {% endfor %}
+  <button type="submit">确认加入日程表</button>
+</form>
+{% endif %}
+
+<h2>F2 · 日程表（共 {{ events|length }} 条）</h2>
+{% if events %}
+<table>
+  <tr><th>日期</th><th>时间</th><th>事项</th><th>地点</th></tr>
+  {% for e in events %}
+  <tr><td>{{ e.date }}</td><td>{{ e.time }}</td><td>{{ e.title }}</td><td>{{ e.location }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="empty">暂无日程</p>
+{% endif %}
+</body>
+</html>
+"""
+
+
+def render(msg=None, msg_type="ok", candidates=None, notice=""):
+    """统一的页面渲染入口，路由只传数据，不拼业务规则。"""
+    return render_template_string(
+        PAGE,
+        events=sort_events(EVENTS),
+        msg=msg,
+        msg_type=msg_type,
+        candidates=candidates,
+        notice=notice,
+    )
+
+
+@app.route("/", methods=["GET"])
+def index():
+    return render()
+
+
+@app.route("/add", methods=["POST"])
+def add():
+    """F1：收表单参数 -> 调 schedule.make_event 校验 -> 加入内存列表。"""
+    try:
+        event = make_event(
+            request.form.get("title", ""),
+            request.form.get("date", ""),
+            request.form.get("time", ""),
+            request.form.get("location", ""),
+        )
+    except ScheduleError as exc:
+        return render(msg="添加失败：" + str(exc), msg_type="warn")
+    EVENTS.append(event)
+    return render(msg="已添加：" + event["title"])
+
+
+@app.route("/extract", methods=["POST"])
+def extract():
+    """F3：未配密钥时给友好提示；正常时调 schedule 的提取编排，只返回候选。"""
+    notice = request.form.get("notice", "")
+    today = request.form.get("today", "").strip() or None
+    try:
+        check_config()
+    except LLMError:
+        return render(
+            msg="智能提取未配置模型密钥，暂不可用；手动添加和查看照常用。",
+            msg_type="warn",
+            notice=notice,
+        )
+    try:
+        candidates = extract_candidates(notice, LiveModel(), today=today)
+    except (LLMError, ScheduleError) as exc:
+        return render(msg="提取失败：" + str(exc), msg_type="warn", notice=notice)
+    if not candidates:
+        return render(msg="这段通知里没有识别到日程。", msg_type="warn", notice=notice)
+    global CANDIDATES
+    CANDIDATES = candidates
+    return render(msg="识别到 %d 条候选，请核对后确认。" % len(candidates),
+                  candidates=candidates, notice=notice)
+
+
+@app.route("/confirm", methods=["POST"])
+def confirm():
+    """把用户勾选的候选加入日程表；重新走 make_event 闸门，不信任页面数据。"""
+    global CANDIDATES
+    picked = request.form.getlist("pick")
+    added = 0
+    for value in picked:
+        try:
+            index = int(value)
+            event = CANDIDATES[index]
+        except (ValueError, IndexError):
+            continue
+        try:
+            EVENTS.append(make_event(
+                event["title"], event["date"], event["time"], event.get("location", "")
+            ))
+            added += 1
+        except ScheduleError:
+            continue
+    CANDIDATES = []
+    if added == 0:
+        return render(msg="没有勾选任何候选。", msg_type="warn")
+    return render(msg="已确认加入 %d 条日程。" % added)
+
+
+if __name__ == "__main__":
+    app.run(debug=True, port=5000)
