@@ -16,9 +16,9 @@ from dotenv import load_dotenv
 # 从项目根目录的 .env 读取配置（.env 不会进 git）
 load_dotenv()
 
-BASE_URL = os.getenv("LLM_BASE_URL", "https://api.deepseek.com/v1").rstrip("/")
+BASE_URL = os.getenv("LLM_BASE_URL", "https://api.deepseek.com").rstrip("/")
 API_KEY = os.getenv("LLM_API_KEY", "")
-MODEL = os.getenv("LLM_MODEL", "deepseek-chat")
+MODEL = os.getenv("LLM_MODEL", "deepseek-flash")
 
 
 class LLMError(Exception):
