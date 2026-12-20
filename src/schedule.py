@@ -231,3 +231,122 @@ def week_view(events, today):
             "events": day_events,
         })
     return days
+
+
+# ---------- F6：多来源（进阶功能） ----------
+
+DEFAULT_SOURCE = "手动添加"
+MAX_SOURCE_LEN = 30
+
+
+def normalize_source(source):
+    """
+    规范化"来源标签"：去首尾空格；空 -> 默认"手动添加"；最长 30 字。
+    来源不可信（可能来自页面表单），所以也要校验，不能什么都能塞进来。
+    """
+    if source is None:
+        return DEFAULT_SOURCE
+    if not isinstance(source, str):
+        raise ScheduleError("来源必须是文字")
+    text = source.strip()
+    if not text:
+        return DEFAULT_SOURCE
+    if len(text) > MAX_SOURCE_LEN:
+        raise ScheduleError("来源名称不能超过 %d 个字" % MAX_SOURCE_LEN)
+    return text
+
+
+def tag_source(event, source):
+    """
+    给一条日程打上来源标签，返回**新字典**（不改原字典，符合项目"不就地修改"的习惯）。
+    打完标签的日程会多一个 source 字段，其余字段原样保留。
+    """
+    tagged = dict(event)
+    tagged["source"] = normalize_source(source)
+    return tagged
+
+
+def event_key(event):
+    """
+    判断"两条日程是不是同一件事"的依据：标题 + 日期 + 时间 + 地点。
+    地点可能来自模型时缺字段，所以取 .get 兜底。
+    """
+    return (
+        event.get("title", ""),
+        event.get("date", ""),
+        event.get("time", ""),
+        event.get("location", ""),
+    )
+
+
+def dedupe_events(events):
+    """
+    跨来源去重：同一件事（标题+日期+时间+地点相同）只保留一条，
+    但把它的所有来源合并到 sources 列表里（例如同时出现在两个群）。
+    返回按 (日期, 时间) 排序的新列表，不改原列表。
+
+    保留 source 字段（第一条的来源）以兼容已有页面，同时新增 sources 列表。
+    """
+    groups = {}
+    order = []
+    for event in events:
+        key = event_key(event)
+        if key not in groups:
+            groups[key] = dict(event)
+            groups[key]["sources"] = []
+            order.append(key)
+        source = event.get("source", DEFAULT_SOURCE)
+        if source not in groups[key]["sources"]:
+            groups[key]["sources"].append(source)
+    merged = [groups[key] for key in order]
+    for event in merged:
+        event["sources"] = sort_sources(event["sources"])
+    return sort_events(merged)
+
+
+def sort_sources(sources):
+    """来源列表去重 + 排序，返回新列表（默认来源排最后）。"""
+    unique = sorted(set(sources))
+    return sorted(unique, key=lambda s: (s == DEFAULT_SOURCE, s))
+
+
+def list_sources(events):
+    """列出所有出现过的来源（含去重合并后的 sources），按名称排序。"""
+    found = set()
+    for event in events:
+        if "source" in event:
+            found.add(event["source"])
+        for source in event.get("sources", []):
+            found.add(source)
+    return sorted(found, key=lambda s: (s == DEFAULT_SOURCE, s))
+
+
+def filter_by_source(events, source):
+    """按来源筛选日程：匹配 source 字段或 sources 列表里的任一项。"""
+    wanted = normalize_source(source)
+    result = []
+    for event in events:
+        if wanted == event.get("source") or wanted in event.get("sources", []):
+            result.append(event)
+    return result
+
+
+def extract_from_sources(notices, model, today=None, max_items=20):
+    """
+    F6 编排：一次处理多段通知，每段带上自己的来源标签。
+
+    - notices: [(来源, 通知文字), ...]，例如
+        [("高数群", "高数作业12月25号截止"), ("英语群", "英语演讲12月28号")]
+    - model: 注入的模型适配器（真模型或 FakeModel），本函数不联网不读密钥
+    - 返回：合并后的候选日程列表，每条带 source 字段
+
+    流程：逐段提取（复用 F3 的两道闸门）-> 打来源标签 -> 跨来源去重。
+    """
+    if not isinstance(notices, (list, tuple)):
+        raise ScheduleError("多来源输入必须是列表")
+    all_candidates = []
+    for source, notice_text in notices:
+        candidates = extract_candidates(notice_text, model, today=today, max_items=max_items)
+        for candidate in candidates:
+            all_candidates.append(tag_source(candidate, source))
+    return dedupe_events(all_candidates)
