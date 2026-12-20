@@ -140,3 +140,56 @@ def extract_candidates(notice_text, model, today=None, max_items=20):
     raw = model.call(prompt)
     items = parse_json_output(raw, required_keys=("title", "date", "time"), max_items=max_items)
     return [validate_event_dict(item) for item in items]
+
+
+# ---------- F4：导出 .ics 日历文件（进阶功能） ----------
+
+def _ics_escape(text):
+    """
+    转义 .ics 文本字段里的特殊字符（RFC 5545 规定）：
+    反斜杠、分号、逗号、换行都要加反斜杠，否则日历软件会解析错。
+    """
+    if text is None:
+        return ""
+    return (
+        str(text)
+        .replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\r\n", "\\n")
+        .replace("\n", "\\n")
+    )
+
+
+def to_ics(events, dtstamp, prodid="-//CourseNotice//Schedule//CN"):
+    """
+    把日程列表转成标准 .ics 日历文本（RFC 5545 简化版），手机日历 / Outlook / Google 日历都能导入。
+
+    - events: 已校验的日程列表（每条含 title/date/time/location）
+    - dtstamp: 生成时间，格式 YYYYMMDDTHHMMSSZ，由外部传入（不在函数内部取当前时间，方便测试）
+    - prodid: 产品标识，随便起一个即可
+
+    注意：.ics 规定每行用 CRLF(\\r\\n) 结尾，这里严格遵守。
+    返回：完整的 .ics 文本字符串。
+    """
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:" + prodid,
+        "CALSCALE:GREGORIAN",
+    ]
+    for index, event in enumerate(events, start=1):
+        # YYYY-MM-DD -> YYYYMMDD, HH:MM -> HHMM00（秒固定 00）
+        day = event["date"].replace("-", "")
+        clock = event["time"].replace(":", "") + "00"
+        lines.extend([
+            "BEGIN:VEVENT",
+            "UID:schedule-%04d@coursenotice.local" % index,
+            "DTSTAMP:" + dtstamp,
+            "DTSTART:" + day + "T" + clock,
+            "SUMMARY:" + _ics_escape(event["title"]),
+            "LOCATION:" + _ics_escape(event.get("location", "")),
+            "END:VEVENT",
+        ])
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(lines) + "\r\n"
