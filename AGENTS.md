@@ -44,7 +44,7 @@
 - 激活环境：`.venv\Scripts\activate`（Windows）；双击桌面「③ 启动开发环境」也行
 - 安装：`pip install -r requirements.txt`
 - 测试：`pytest -q`
-- 启动：`python app.py`（尚未实现，第一步先做纯逻辑）
+- 启动：`python app.py`（已实现，浏览器打开 127.0.0.1:5000）
 
 ## 不做什么
 
