@@ -25,6 +25,7 @@ from schedule import (  # noqa: E402
     filter_by_source,
     list_sources,
     make_event,
+    remove_event,
     sort_events,
     tag_source,
     to_ics,
@@ -72,15 +73,15 @@ PAGE = """
 <h2>F1 · 手动添加一条日程</h2>
 <form method="post" action="/add">
   <label>事项标题</label>
-  <input name="title" placeholder="例如：高数作业截止" required>
+  <input name="title" placeholder="例如：高数作业截止" value="{{ form.title|default('') }}" required>
   <label>日期（YYYY-MM-DD）</label>
-  <input name="date" placeholder="例如：2026-12-25" required>
+  <input name="date" placeholder="例如：2026-12-25" value="{{ form.date|default('') }}" required>
   <label>时间（HH:MM）</label>
-  <input name="time" placeholder="例如：23:59" required>
+  <input name="time" placeholder="例如：23:59" value="{{ form.time|default('') }}" required>
   <label>地点（可留空）</label>
-  <input name="location" placeholder="例如：学习通">
+  <input name="location" placeholder="例如：学习通" value="{{ form.location|default('') }}">
   <label>来源（哪个群/渠道，可留空）</label>
-  <input name="source" placeholder="例如：高数群">
+  <input name="source" placeholder="例如：高数群" value="{{ form.source|default('') }}">
   <button type="submit">添加</button>
 </form>
 
@@ -127,9 +128,21 @@ PAGE = """
 {% endif %}
 {% if events %}
 <table>
-  <tr><th>日期</th><th>时间</th><th>事项</th><th>地点</th><th>来源</th></tr>
+  <tr><th>日期</th><th>时间</th><th>事项</th><th>地点</th><th>来源</th><th>操作</th></tr>
   {% for e in events %}
-  <tr><td>{{ e.date }}</td><td>{{ e.time }}</td><td>{{ e.title }}</td><td>{{ e.location }}</td><td>{{ e.sources|join(' / ') if e.sources else e.source|default('', true) }}</td></tr>
+  <tr>
+    <td>{{ e.date }}</td><td>{{ e.time }}</td><td>{{ e.title }}</td><td>{{ e.location }}</td>
+    <td>{{ e.sources|join(' / ') if e.sources else e.source|default('', true) }}</td>
+    <td>
+      <form method="post" action="/delete" style="margin:0">
+        <input type="hidden" name="title" value="{{ e.title }}">
+        <input type="hidden" name="date" value="{{ e.date }}">
+        <input type="hidden" name="time" value="{{ e.time }}">
+        <input type="hidden" name="location" value="{{ e.location }}">
+        <button type="submit" style="background:#c62828;padding:4px 10px">删除</button>
+      </form>
+    </td>
+  </tr>
   {% endfor %}
 </table>
 <form method="post" action="/dedupe" style="display:inline"><button type="submit">合并重复日程</button></form>
@@ -169,7 +182,7 @@ PAGE = """
 
 
 def render(msg=None, msg_type="ok", candidates=None, notice="", notices="",
-           week_days=None, week_today=None, events=None):
+           week_days=None, week_today=None, events=None, form=None):
     """统一的页面渲染入口，路由只传数据，不拼业务规则。"""
     shown = sort_events(EVENTS) if events is None else events
     # 首页默认展示本周（today 在这里取，纯函数 week_view 仍由参数驱动）
@@ -187,6 +200,7 @@ def render(msg=None, msg_type="ok", candidates=None, notice="", notices="",
         all_sources_list=list_sources(EVENTS),
         week_days=week_days,
         week_today=week_today,
+        form=form or {},
     )
 
 
@@ -207,9 +221,27 @@ def add():
         )
         event = tag_source(event, request.form.get("source", ""))
     except ScheduleError as exc:
-        return render(msg="添加失败：" + str(exc), msg_type="warn")
+        # 同学反馈"填错就要重新填"：失败时把已填的值回填，只需改错的那格
+        return render(msg="添加失败：" + str(exc) + "（已保留你填的内容，改好后直接重添）",
+                      msg_type="warn", form=request.form)
     EVENTS.append(event)
     return render(msg="已添加：" + event["title"] + "（来源：" + event["source"] + "）")
+
+
+@app.route("/delete", methods=["POST"])
+def delete():
+    """F1 补充：删掉填错的一条日程，不用清空全部重来（同学反馈）。"""
+    global EVENTS
+    target = (
+        request.form.get("title", ""),
+        request.form.get("date", ""),
+        request.form.get("time", ""),
+        request.form.get("location", ""),
+    )
+    EVENTS, removed = remove_event(EVENTS, target)
+    if removed:
+        return render(msg="已删除：" + target[0])
+    return render(msg="没找到要删除的日程，可能已被删掉。", msg_type="warn")
 
 
 @app.route("/extract", methods=["POST"])

@@ -279,6 +279,26 @@ def event_key(event):
     )
 
 
+def remove_event(events, target):
+    """
+    删除一条日程，返回 (新列表, 是否删掉)。不改原列表。
+
+    录用同学试用反馈："一旦填错就要重新来填" —— 加错了应该能单独删掉，
+    不用清空全部重来。用 event_key（标题+日期+时间+地点）定位，
+    不依赖列表顺序，也不改动日程的数据结构。
+
+    - target: 一条日程字典，或 (title, date, time, location) 四元组
+    - 找不到匹配项时返回 (原列表的副本, False)，交给上层显示友好提示
+    """
+    key = event_key(target) if isinstance(target, dict) else tuple(target)
+    result = list(events)
+    for index, event in enumerate(result):
+        if event_key(event) == key:
+            del result[index]
+            return result, True
+    return result, False
+
+
 def dedupe_events(events):
     """
     跨来源去重：同一件事（标题+日期+时间+地点相同）只保留一条，
