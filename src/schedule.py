@@ -193,3 +193,41 @@ def to_ics(events, dtstamp, prodid="-//CourseNotice//Schedule//CN"):
         ])
     lines.append("END:VCALENDAR")
     return "\r\n".join(lines) + "\r\n"
+
+
+# ---------- F5：周视图（进阶功能） ----------
+
+WEEK_LABELS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+
+def week_view(events, today):
+    """
+    把日程按"今天所在那一周"分成周一到周日 7 天，每天内部按时间升序。
+
+    - events: 已校验的日程列表
+    - today: "YYYY-MM-DD" 字符串，由外部传入（不在函数里取当前时间，方便测试）
+    - 返回：[{"date": "2026-12-21", "label": "周一", "events": [...]}, ...] 固定 7 项；
+            不在这一周的日程不显示；某天没日程则 events 为空列表。
+    """
+    try:
+        anchor = datetime.strptime(today, DATE_FORMAT).date()
+    except (ValueError, TypeError):
+        raise ScheduleError("today 必须是 YYYY-MM-DD 格式")
+
+    monday = anchor.fromordinal(anchor.toordinal() - anchor.weekday())
+    by_date = {}
+    for event in events:
+        by_date.setdefault(event["date"], []).append(event)
+
+    days = []
+    for offset in range(7):
+        day = monday.fromordinal(monday.toordinal() + offset)
+        day_text = day.strftime(DATE_FORMAT)
+        day_events = sort_events(by_date.get(day_text, []))
+        days.append({
+            "date": day_text,
+            "label": WEEK_LABELS[offset],
+            "is_today": day_text == today,
+            "events": day_events,
+        })
+    return days

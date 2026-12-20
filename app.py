@@ -1,5 +1,5 @@
 """
-Flask 网页界面：把 F1/F2/F3 三个零件装成一个能用的小工具。
+Flask 网页界面：把 F1~F5 五个功能装成一个能用的小工具。
 
 分层规则（见 AGENTS.md）：
 - 本文件只做"收参数 -> 调 src -> 返回页面"，不写业务规则。
@@ -23,6 +23,7 @@ from schedule import (  # noqa: E402
     make_event,
     sort_events,
     to_ics,
+    week_view,
 )
 
 app = Flask(__name__)
@@ -108,13 +109,42 @@ PAGE = """
 {% else %}
 <p class="empty">暂无日程</p>
 {% endif %}
+
+<h2>F5 · 周视图</h2>
+<form method="get" action="/week">
+  <label>选一天，看它所在的那一周（YYYY-MM-DD）</label>
+  <input name="today" placeholder="例如：2026-12-20" value="{{ week_today or '' }}">
+  <button type="submit">查看这一周</button>
+</form>
+{% if week_days %}
+<table>
+  <tr><th>日期</th><th>星期</th><th>日程</th></tr>
+  {% for d in week_days %}
+  <tr{% if d.is_today %} style="background:#fff8e1"{% endif %}>
+    <td>{{ d.date }}</td>
+    <td>{{ d.label }}{% if d.is_today %}（今天）{% endif %}</td>
+    <td>
+      {% if d.events %}
+        {% for e in d.events %}
+        {{ e.time }} {{ e.title }}{% if e.location %} @{{ e.location }}{% endif %}<br>
+        {% endfor %}
+      {% else %}<span class="empty">—</span>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
 </body>
 </html>
 """
 
 
-def render(msg=None, msg_type="ok", candidates=None, notice=""):
+def render(msg=None, msg_type="ok", candidates=None, notice="", week_days=None, week_today=None):
     """统一的页面渲染入口，路由只传数据，不拼业务规则。"""
+    # 首页默认展示本周（today 在这里取，纯函数 week_view 仍由参数驱动）
+    if week_days is None:
+        week_today = datetime.now().strftime("%Y-%m-%d")
+        week_days = week_view(EVENTS, week_today)
     return render_template_string(
         PAGE,
         events=sort_events(EVENTS),
@@ -122,6 +152,8 @@ def render(msg=None, msg_type="ok", candidates=None, notice=""):
         msg_type=msg_type,
         candidates=candidates,
         notice=notice,
+        week_days=week_days,
+        week_today=week_today,
     )
 
 
@@ -194,6 +226,17 @@ def confirm():
     if added == 0:
         return render(msg="没有勾选任何候选。", msg_type="warn")
     return render(msg="已确认加入 %d 条日程。" % added)
+
+
+@app.route("/week")
+def week():
+    """F5：按选定日期展示那一周的日程；日期非法时给友好提示。"""
+    today = request.args.get("today", "").strip() or datetime.now().strftime("%Y-%m-%d")
+    try:
+        days = week_view(EVENTS, today)
+    except ScheduleError as exc:
+        return render(msg="周视图日期错误：" + str(exc), msg_type="warn")
+    return render(week_days=days, week_today=today)
 
 
 @app.route("/export.ics")
