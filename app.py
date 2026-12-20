@@ -10,13 +10,20 @@ Flask 网页界面：把 F1/F2/F3 三个零件装成一个能用的小工具。
 
 import os
 import sys
+from datetime import datetime, timezone
 
-from flask import Flask, render_template_string, request
+from flask import Flask, Response, render_template_string, request
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
 from llm import LLMError, LiveModel, check_config  # noqa: E402
-from schedule import ScheduleError, extract_candidates, make_event, sort_events  # noqa: E402
+from schedule import (  # noqa: E402
+    ScheduleError,
+    extract_candidates,
+    make_event,
+    sort_events,
+    to_ics,
+)
 
 app = Flask(__name__)
 
@@ -96,6 +103,8 @@ PAGE = """
   <tr><td>{{ e.date }}</td><td>{{ e.time }}</td><td>{{ e.title }}</td><td>{{ e.location }}</td></tr>
   {% endfor %}
 </table>
+<p><a href="/export.ics"><button type="button">导出 .ics 日历文件</button></a>
+<span class="empty">导出的文件可直接导入手机日历 / Outlook / Google 日历</span></p>
 {% else %}
 <p class="empty">暂无日程</p>
 {% endif %}
@@ -185,6 +194,18 @@ def confirm():
     if added == 0:
         return render(msg="没有勾选任何候选。", msg_type="warn")
     return render(msg="已确认加入 %d 条日程。" % added)
+
+
+@app.route("/export.ics")
+def export_ics():
+    """F4：把当前日程表导出成 .ics 文件下载。dtstamp 在路由层取当前时间，传给纯函数。"""
+    dtstamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    content = to_ics(sort_events(EVENTS), dtstamp)
+    return Response(
+        content,
+        mimetype="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="schedule.ics"'},
+    )
 
 
 if __name__ == "__main__":
